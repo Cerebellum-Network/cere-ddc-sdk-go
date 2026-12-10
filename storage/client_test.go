@@ -96,6 +96,35 @@ func TestResolveNameDistinguishesAMissingNameFromAMissingBucket(t *testing.T) {
 	require.NotErrorIs(t, err, storage.ErrNameNotFound)
 }
 
+// A storage node answers a name nobody wrote with codes.Unknown "no result":
+// no replica it asked holds the name's metadata. That, and NotFound "unknown
+// cns record", mean the name is absent; a missing bucket, an unreachable node
+// or another Unknown error do not.
+func TestResolveNameReadsTheNodesAbsentAnswersAsNameNotFound(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		missing bool
+	}{
+		{"no result", status.Error(codes.Unknown, "no result"), true},
+		{"unknown cns record", status.Error(codes.NotFound, "unknown cns record"), true},
+		{"missing bucket", status.Error(codes.NotFound, "bucket not found"), false},
+		{"other unknown error", status.Error(codes.Unknown, "inputs is empty"), false},
+		{"unavailable no result", status.Error(codes.Unavailable, "no result"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := storage.NewClient(failingCNS{err: tc.err}.serve(t), storage.WithToken("token"))
+			_, err := client.ResolveName(context.Background(), testBucket, "agents")
+			require.Error(t, err)
+			if tc.missing {
+				require.ErrorIs(t, err, storage.ErrNameNotFound)
+			} else {
+				require.NotErrorIs(t, err, storage.ErrNameNotFound)
+			}
+		})
+	}
+}
+
 // A token signed by somebody who does not own the bucket writes nothing.
 func TestAWriteWithAForeignTokenIsRefused(t *testing.T) {
 	ctx := context.Background()

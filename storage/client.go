@@ -32,10 +32,15 @@ const (
 	// content needs a multipart piece.
 	MaxRawPieceSize = 128 << 20
 
-	// cnsNotFoundMessage is the storage node's message for an unknown CNS
-	// name. The node answers codes.NotFound for a missing bucket too, so the
-	// code alone does not say the name is absent; the message does.
+	// cnsNotFoundMessage is the storage node's codes.NotFound message for an
+	// unknown CNS name. The node answers codes.NotFound for a missing bucket
+	// too, so the code alone does not say the name is absent; the message does.
 	cnsNotFoundMessage = "unknown cns record"
+
+	// noResultMessage is the storage node's codes.Unknown message when none of
+	// the replicas it asked holds a key's piece metadata: its answer for a CNS
+	// name, piece or DAG node nobody stored.
+	noResultMessage = "no result"
 )
 
 var (
@@ -293,7 +298,7 @@ func (c *Client) ResolveName(ctx context.Context, bucketID uint64, name string, 
 	}
 	resp, err := c.cns.Get(ctx, &cnsapi.GetRequest{BucketId: bucketID, Name: name})
 	if err != nil {
-		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound && st.Message() == cnsNotFoundMessage {
+		if absent(err, cnsNotFoundMessage) {
 			return "", fmt.Errorf("%w: %q in bucket %d", ErrNameNotFound, name, bucketID)
 		}
 		return "", fmt.Errorf("resolve name %q: %w", name, err)
@@ -302,6 +307,27 @@ func (c *Client) ResolveName(ctx context.Context, bucketID uint64, name string, 
 		return "", fmt.Errorf("resolve name %q: record carries no cid", name)
 	}
 	return CIDString(resp.GetRecord().GetCid())
+}
+
+// absent reports whether err is the storage node saying it stores nothing under
+// the requested key: codes.NotFound with the call's own notFoundMessage, or
+// codes.Unknown "no result" (no replica held the key's metadata). The node
+// answers "no result" too when the replicas it asked all failed for another
+// reason; it has no separate answer for a key nobody stored, so this is read as
+// absent.
+func absent(err error, notFoundMessage string) bool {
+	st, ok := status.FromError(err)
+	if !ok {
+		return false
+	}
+	switch st.Code() {
+	case codes.NotFound:
+		return st.Message() == notFoundMessage
+	case codes.Unknown:
+		return st.Message() == noResultMessage
+	default:
+		return false
+	}
 }
 
 // CIDBytes decodes a base32 CID string into the binary form the gRPC API
