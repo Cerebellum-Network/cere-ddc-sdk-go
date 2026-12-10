@@ -64,6 +64,13 @@ const (
 	CodeCursorExpired = "cursor_expired"
 	// CodeLimitWebhooks: the bucket has its 10 webhooks (409).
 	CodeLimitWebhooks = "limit_webhooks"
+	// CodePortsChanged: a port update conditional on the list its caller
+	// read found the sandbox's list changed since (409); nothing changed.
+	// SetPorts sends no such condition, so it never gets this code.
+	CodePortsChanged = "ports_changed"
+	// CodeNotEnabled: the network has no sandbox ingress, so no connect
+	// token can be minted (501).
+	CodeNotEnabled = "not_enabled"
 )
 
 // Exit kinds: the class of a sandbox's exit reason, for programs
@@ -117,6 +124,14 @@ const (
 	MaxRetainedBytes = 64 << 20
 	// MaxIdempotencyKeyLen is the longest Idempotency-Key.
 	MaxIdempotencyKeyLen = 255
+	// MaxPorts is the most ports a sandbox's port list holds
+	// (CreateRequest.Ports, SetPorts).
+	MaxPorts = 32
+	// DefaultConnectTokenTTL is how long a connect token is valid when its
+	// request names no TTL.
+	DefaultConnectTokenTTL = time.Hour
+	// MaxConnectTokenTTL is the longest a connect token is valid.
+	MaxConnectTokenTTL = 24 * time.Hour
 )
 
 // When retained files are kept (Retain.On).
@@ -283,6 +298,11 @@ type CreateRequest struct {
 	// An Egress rule names them; the sandbox never sees a value. They are
 	// header secrets; a registry credential is the bucket's or an agent's.
 	Secrets []Secret
+	// Ports says who may reach the sandbox's ports from outside, at the
+	// sandbox ingress (at most MaxPorts, no port twice). A port not listed is
+	// private (PortPrivate). Sandbox.SetPorts replaces the list while the
+	// sandbox runs.
+	Ports []Port
 	// Retain names files to keep after the sandbox ends, whatever ends it.
 	Retain *Retain
 	// IdempotencyKey (1 to 255 printable ASCII characters), when set, makes
@@ -313,13 +333,15 @@ func (r CreateRequest) MarshalJSON() ([]byte, error) {
 		Env          map[string]string `json:"env,omitempty"`
 		Egress       *egress           `json:"egress,omitempty"`
 		Labels       map[string]string `json:"labels,omitempty"`
+		Ports        []Port            `json:"ports,omitempty"`
 		Secrets      []Secret          `json:"secrets,omitempty"`
 		Retain       *Retain           `json:"retain,omitempty"`
 		Registry     string            `json:"registry_credential,omitempty"`
 	}{
 		Image: r.Image, Command: r.Command, Runtime: "gvisor", Workdir: r.Workdir,
 		TimeoutS: timeoutSeconds(r.Timeout), IdleTimeoutS: seconds(r.IdleTimeout),
-		Env: r.Env, Labels: r.Labels, Secrets: r.Secrets, Retain: r.Retain, Registry: r.RegistryCredential,
+		Env: r.Env, Labels: r.Labels, Ports: r.Ports, Secrets: r.Secrets, Retain: r.Retain,
+		Registry: r.RegistryCredential,
 	}
 	if r.Resources != (Resources{}) {
 		res := r.Resources
@@ -358,6 +380,9 @@ func (r CreateRequest) validate() error {
 		if err := s.validate(); err != nil {
 			return err
 		}
+	}
+	if err := checkPorts(r.Ports); err != nil {
+		return err
 	}
 	if r.Retain != nil {
 		if err := r.Retain.validate(); err != nil {

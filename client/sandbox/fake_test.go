@@ -57,6 +57,10 @@ type fake struct {
 	sseConns   []string         // "after=<after> last=<Last-Event-ID>" of each event stream connection
 	polls      []string         // the query of each events poll
 	hookBodies []map[string]any // webhook create bodies as sent
+	portBodies []string         // port update bodies as sent
+	connects   []string         // connect token bodies as sent
+	noIngress  bool             // the network has no sandbox ingress: connect tokens answer 501
+	forbidden  bool             // connect tokens answer 403, as to a token for another bucket
 }
 
 // fakeExec is a detached exec: the Exec as JSON, its body (for its key) and
@@ -274,6 +278,9 @@ func (f *fake) create(w http.ResponseWriter, r *http.Request) {
 		"retain": body["retain"], "retained": []any{}, "not_retained": []any{}, "retained_until": nil,
 		"registry_credential": body["registry_credential"], "idempotency_key": keyField,
 		"usage": map[string]any{"wall_s": 0, "billing_basis": ""},
+	}
+	if ports, ok := body["ports"].([]any); ok {
+		keepPorts(sb, ports)
 	}
 	if f.startAs == sandbox.StatusRunning {
 		sb["started_at"], sb["ready_at"] = now, now
@@ -497,6 +504,10 @@ func (f *fake) onSandbox(w http.ResponseWriter, r *http.Request, sb map[string]a
 		apiError(w, 410, "file_gone", "not retained")
 	case r.Method == http.MethodGet && len(rest) >= 1 && rest[0] == "exec":
 		f.readExec(w, r, id, rest[1:])
+	case route == "POST connect-token" && f.noIngress:
+		apiError(w, 501, "not_enabled", "sandbox ingress is not enabled on this network")
+	case route == "POST connect-token" && f.forbidden:
+		apiError(w, 403, "FORBIDDEN", "the token is not for the sandbox's bucket")
 	case ended(sb):
 		apiError(w, 409, "not_running", "the sandbox has ended")
 	case route == "POST exec" && f.detach(w, r, id):
@@ -567,6 +578,10 @@ func (f *fake) onSandbox(w http.ResponseWriter, r *http.Request, sb map[string]a
 		f.egressLog = append(f.egressLog, map[string]any{"id": len(f.egressLog) + 1, "sandbox_id": id, "decision": "policy",
 			"reason": "rule added", "path": nil, "status": nil})
 		reply(w, 200, sb)
+	case route == "PUT ports":
+		f.setPorts(w, r, sb)
+	case route == "POST connect-token":
+		f.connectToken(w, r, sb)
 	case r.Method == http.MethodPut && len(rest) == 2 && rest[0] == "secrets":
 		if _, ok := f.runSecret[id][rest[1]]; !ok {
 			apiError(w, 404, "secret_not_found", "no such secret")
@@ -579,6 +594,78 @@ func (f *fake) onSandbox(w http.ResponseWriter, r *http.Request, sb map[string]a
 	default:
 		apiError(w, 405, "method_not_allowed", route)
 	}
+}
+
+// keepPorts sets a sandbox's ports as the API answers them: sorted by port,
+// absent when there are none.
+func keepPorts(sb map[string]any, ports []any) {
+	if len(ports) == 0 {
+		delete(sb, "ports")
+		return
+	}
+	ports = slices.Clone(ports)
+	slices.SortFunc(ports, func(a, b any) int {
+		return int(a.(map[string]any)["port"].(float64) - b.(map[string]any)["port"].(float64))
+	})
+	sb["ports"] = ports
+}
+
+// strictJSON decodes a body as the API does: a field it does not know is an
+// error.
+func strictJSON(raw []byte, v any) error {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+// setPorts replaces a sandbox's port list: the body must have ports, and
+// nothing else.
+func (f *fake) setPorts(w http.ResponseWriter, r *http.Request, sb map[string]any) {
+	raw, _ := io.ReadAll(r.Body)
+	f.portBodies = append(f.portBodies, string(raw))
+	var body struct {
+		Ports *[]any `json:"ports"`
+	}
+	if err := strictJSON(raw, &body); err != nil || body.Ports == nil {
+		apiError(w, 400, "invalid_request", fmt.Sprintf("want a body with ports: %v", err))
+		return
+	}
+	keepPorts(sb, *body.Ports)
+	reply(w, 200, sb)
+}
+
+// connectToken mints a connect token as the gateway does: port 0 or absent
+// for every port, ttl_s 1 to 86400 or absent for an hour; a url for one port.
+func (f *fake) connectToken(w http.ResponseWriter, r *http.Request, sb map[string]any) {
+	raw, _ := io.ReadAll(r.Body)
+	f.connects = append(f.connects, string(raw))
+	var body struct {
+		Port int   `json:"port"`
+		TTLS int64 `json:"ttl_s"`
+	}
+	if err := strictJSON(raw, &body); err != nil {
+		apiError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	if body.Port < 0 || body.Port > 65535 {
+		apiError(w, 400, "invalid_request", "port must be 0 (every port) or 1 to 65535")
+		return
+	}
+	ttl := body.TTLS
+	if ttl == 0 {
+		ttl = 3600
+	}
+	if ttl < 1 || ttl > 86400 {
+		apiError(w, 400, "invalid_request", "ttl_s must be from 1 to 86400")
+		return
+	}
+	exp := time.Now().Add(time.Duration(ttl) * time.Second).UTC().Truncate(time.Second)
+	out := map[string]any{"token": fmt.Sprintf("sbxc_%s.%d.very-secret", sb["id"], body.Port),
+		"expires_at": exp.Format(time.RFC3339), "port": body.Port}
+	if body.Port != 0 {
+		out["url"] = fmt.Sprintf("https://%d-%s.sbx.example/", body.Port, sb["id"])
+	}
+	reply(w, 200, out)
 }
 
 // detach records an exec's body and, when it asks for a detached exec,

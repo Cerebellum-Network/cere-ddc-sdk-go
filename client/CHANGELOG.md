@@ -3,6 +3,20 @@
 Releases are tagged `client/vX.Y.Z`. Nothing has shipped widely yet, so a release may rename or remove what an earlier
 one had, as the sandbox API does.
 
+## Unreleased
+
+Inbound access to a sandbox's ports, through the sandbox ingress (`https://<port>-<sandbox id>.<sandbox domain>`).
+
+### Added
+
+- `sandbox`: `CreateRequest.Ports` and `Sandbox.Ports` (`Port`, `PortPrivate`, `PortPublic`, `MaxPorts`): who may
+  reach each port; a port not listed is private. `Sandbox.SetPorts` replaces the list while the sandbox runs.
+- `sandbox`: `Sandbox.ConnectToken` mints a token that opens a private port, or every port, for a TTL
+  (`ConnectTokenRequest`, `ConnectToken`, `DefaultConnectTokenTTL`, `MaxConnectTokenTTL`; sent as
+  `HeaderConnectToken` or `QueryConnectToken`). A `ConnectToken` never prints its token (`fmt`, every verb, and
+  `slog`); `encoding/json` carries it, to hand it on.
+- `sandbox`: `CodeNotEnabled` (501: the network has no sandbox ingress) and `CodePortsChanged` (409).
+
 ## client/v0.1.0-alpha.6
 
 Fixes from review: streams that are cut, stall or keep ending; tokens that print; the API's codes and fields.

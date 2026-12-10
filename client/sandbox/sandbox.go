@@ -48,11 +48,12 @@ func (s *Service) Client() *client.Client { return s.c }
 // Sandbox is a sandbox as the API last reported it, and the handle to act on
 // it. Refresh reads it again.
 //
-// Exec, ExecStream, WriteFile, ReadFile, Logs, CurrentUsage and SetSecret only
-// read the handle, so they may run on several goroutines at once. The calls
-// that read the sandbox again (Refresh, WaitRunning, Wait, the egress calls,
-// Terminate) update its fields: run them while no other call uses the same
-// handle, or give each goroutine its own (Service.Get).
+// Exec, ExecStream, WriteFile, ReadFile, Logs, CurrentUsage, SetSecret and
+// ConnectToken only read the handle, so they may run on several goroutines at
+// once. The calls that read the sandbox again (Refresh, WaitRunning, Wait, the
+// egress calls, SetPorts, Terminate) update its fields: run them while no
+// other call uses the same handle, or give each goroutine its own
+// (Service.Get).
 type Sandbox struct {
 	ID      string `json:"id"`
 	Status  string `json:"status"`
@@ -73,6 +74,10 @@ type Sandbox struct {
 	// Egress is the allow-list, as created or as last replaced.
 	Egress Egress            `json:"egress"`
 	Labels map[string]string `json:"labels"`
+	// Ports is the port visibility list, as created or as last replaced
+	// (SetPorts), sorted by port; empty when none was set, every port then
+	// being private.
+	Ports []Port `json:"ports"`
 	// Secrets are the sandbox's own secrets, without values.
 	Secrets []SecretInfo `json:"secrets"`
 	// CreatedAt, StartedAt (the container started; billing starts) and

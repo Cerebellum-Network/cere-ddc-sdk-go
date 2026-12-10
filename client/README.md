@@ -9,7 +9,7 @@ The Go client of Cere's developer platform: one client for every service the pla
 | Package | What |
 |---|---|
 | `client` | The base: the API's URL, access tokens (a static token, or tokens minted per call from a delegation), errors, timeouts, retries, paged listings and event streams |
-| `client/sandbox` | gVisor sandboxes: create with a request and limits (idempotent with a key, from a private registry), exec (whole, streamed, or detached and read back from byte offsets), files, files kept whatever ends the sandbox, logs, egress rules (read, replace, add, remove), secrets in three scopes, replacing a secret while it runs, lifecycle events (polled, streamed, or pushed to signed webhooks), usage and usage by label, the egress log and its summary, the bucket's limits |
+| `client/sandbox` | gVisor sandboxes: create with a request and limits (idempotent with a key, from a private registry), exec (whole, streamed, or detached and read back from byte offsets), files, files kept whatever ends the sandbox, logs, egress rules (read, replace, add, remove), ports reached from outside (public, or with a connect token), secrets in three scopes, replacing a secret while it runs, lifecycle events (polled, streamed, or pushed to signed webhooks), usage and usage by label, the egress log and its summary, the bucket's limits |
 | `client/storage`, `client/cdn`, `client/functions`, `client/inference` | Later. The `storage` and `agents` modules of this repository are the lower-level clients of storage nodes and of the V8 functions runtime |
 
 It follows the same API contract, names and defaults as the `cere` CLI and the Python SDK (`pip install cere`), and reads the same login.
@@ -73,6 +73,7 @@ c, err := client.New(client.WithTokenSource(d))
 | keep files after the end | `CreateRequest.Retain{Paths, On, TTLS}`: kept whatever ends the sandbox (`On: sandbox.RetainOnFailure` for failures only), listed in `sb.Retained` and `sb.NotRetained`, read with `sb.ReadFile` until `sb.RetainedUntil` |
 | the main process's output | `sb.Logs(ctx, stdout, stderr)` |
 | egress | `sb.EgressRules`, `sb.SetEgress` (replace all), `sb.Allow` (add), `sb.RemoveEgress`; `sbx.EgressLog`, `sbx.EgressSummary` (counts per host and credential) |
+| reach its ports from outside | `CreateRequest.Ports`, `sb.SetPorts` (replace all): a `sandbox.PortPublic` port needs no credential, and a port not listed is private; `sb.ConnectToken(ctx, sandbox.ConnectTokenRequest{Port: 8080, TTL: 15 * time.Minute})` opens a private one at `tok.URL`, with the token in the `X-Sandbox-Token` header or the `sbx_token` query parameter. A `ConnectToken` never prints its token |
 | secrets | the sandbox's own: `CreateRequest.Secrets`, `sb.SetSecret` mid-run; an agent's: `sbx.SetAgentSecret`; the bucket's: `sbx.SetSecret`; `sbx.ListSecrets`, `sbx.DeleteSecret` |
 | end it | `sb.Terminate(ctx, sandbox.TerminateOptions{Retain: [...], Reason: ...})`; `Retain` adds to the create's; `sb.ExitKind` classes the end (`sandbox.ExitKindMainExited`, `ExitKindTimeout`, `ExitKindOOM`, ...) |
 | learn what happened | `sbx.Events(ctx, q)` (long-poll; returns the cursor to poll from next), `sbx.StreamEvents(ctx, q, fn)` (reconnects with `Last-Event-ID`, with backoff, for as long as `ctx` lives); `sandbox.running`, `sandbox.exited`, `exec.exited` |
