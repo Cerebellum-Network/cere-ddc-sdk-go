@@ -41,10 +41,14 @@ import (
 )
 
 // Messages the real storage node answers with, reproduced so a client can be
-// tested against the exact status it has to interpret. A missing CNS name is
-// codes.NotFound with this message — and so is a missing BUCKET, with another
-// message, which is why a client must not read every NotFound as "no name".
+// tested against the exact status it has to interpret. A CNS name nobody wrote
+// is codes.Unknown NoResultMessage: none of the replicas the node asked holds
+// the name's metadata. The node also has codes.NotFound
+// UnknownCnsRecordMessage for an unknown name, and answers codes.NotFound
+// BucketNotFoundMessage for a missing BUCKET, which is why a client must not
+// read every NotFound as "no name".
 const (
+	NoResultMessage         = "no result"
 	UnknownCnsRecordMessage = "unknown cns record"
 	BucketNotFoundMessage   = "bucket not found"
 )
@@ -371,7 +375,7 @@ func (s cnsServer) Get(ctx context.Context, req *cnsapi.GetRequest) (*cnsapi.Get
 	// (internal/storage/cns/api.go), so a caller without a valid token also
 	// learns whether a name exists.
 	if rec == nil {
-		return nil, status.Error(codes.NotFound, UnknownCnsRecordMessage)
+		return nil, status.Error(codes.Unknown, NoResultMessage)
 	}
 	if err := s.n.allow(ctx, req.GetBucketId(), pb.Operation_GET); err != nil {
 		return nil, err
