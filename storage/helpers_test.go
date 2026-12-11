@@ -110,3 +110,17 @@ func (c *capturingCNS) Put(ctx context.Context, req *cnsapi.PutRequest) (*cnsapi
 	c.tokens = append(c.tokens, tokenOf(ctx))
 	return &cnsapi.PutResponse{}, nil
 }
+
+// failingCNS answers every CNS get with one error.
+type failingCNS struct {
+	cnsapi.UnimplementedCnsApiServer
+	err error
+}
+
+func (f failingCNS) serve(t *testing.T) *grpc.ClientConn {
+	return serve(t, func(s *grpc.Server) { cnsapi.RegisterCnsApiServer(s, f) })
+}
+
+func (f failingCNS) Get(context.Context, *cnsapi.GetRequest) (*cnsapi.GetResponse, error) {
+	return nil, f.err
+}
