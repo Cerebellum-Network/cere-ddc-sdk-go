@@ -125,9 +125,10 @@ func (r ConnectTokenRequest) validate() error {
 // ingress removes it before the request reaches the app. It is signed, not
 // stored, so it cannot be revoked before it expires.
 //
-// It is a credential: fmt (every verb) and slog never show Token, only what
-// it opens and until when. encoding/json carries it, so that it can be handed
-// on.
+// It is a credential: fmt (every verb) and slog, when it is the logged value,
+// never show Token, only what it opens and until when. encoding/json carries
+// it, so that it can be handed on; a slog JSON handler that logs a struct or
+// slice holding one encodes it that way.
 type ConnectToken struct {
 	// Token is the token itself (sbxc_...).
 	Token string `json:"token"`
@@ -136,7 +137,8 @@ type ConnectToken struct {
 	// Port is the port it opens; 0 for every port.
 	Port int `json:"port"`
 	// URL is that port's https base URL,
-	// https://<port>-<sandbox id>.<sandbox domain>/; empty when Port is 0.
+	// https://<port>-<sandbox id>.<sandbox domain>/; empty when Port is 0 or
+	// the network names no sandbox domain.
 	URL string `json:"url"`
 }
 

@@ -14,7 +14,7 @@ Inbound access to a sandbox's ports, through the sandbox ingress (`https://<port
 - `sandbox`: `Sandbox.ConnectToken` mints a token that opens a private port, or every port, for a TTL
   (`ConnectTokenRequest`, `ConnectToken`, `DefaultConnectTokenTTL`, `MaxConnectTokenTTL`; sent as
   `HeaderConnectToken` or `QueryConnectToken`). A `ConnectToken` never prints its token (`fmt`, every verb, and
-  `slog`); `encoding/json` carries it, to hand it on.
+  `slog` as the logged value); `encoding/json` carries it, to hand it on.
 - `sandbox`: `CodeNotEnabled` (501: the network has no sandbox ingress).
 
 ## client/v0.1.0-alpha.6
