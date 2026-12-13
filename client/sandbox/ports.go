@@ -74,9 +74,12 @@ func (sb *Sandbox) SetPorts(ctx context.Context, ports []Port) error {
 	if err := checkPorts(ports); err != nil {
 		return err
 	}
+	if ports == nil {
+		ports = []Port{} // the API refuses a body without "ports"
+	}
 	body := struct {
 		Ports []Port `json:"ports"`
-	}{Ports: append([]Port{}, ports...)}
+	}{Ports: ports}
 	c, err := sb.api()
 	if err != nil {
 		return err
