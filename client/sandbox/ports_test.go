@@ -223,7 +223,7 @@ func TestConnectTokenNeverPrints(t *testing.T) {
 		var logged bytes.Buffer
 		slog.New(slog.NewJSONHandler(&logged, nil)).Info("minted", "token", tok, "value", *tok)
 		slog.New(slog.NewTextHandler(&logged, nil)).Info("minted", "token", tok)
-		printed := []string{fmt.Sprint(tok), fmt.Sprint(*tok), tok.String(), tok.GoString(), logged.String(),
+		printed := []string{fmt.Sprint(tok), fmt.Sprint(*tok), tok.String(), logged.String(),
 			fmt.Sprintf("%v %+v %#v %s %q %x %d", *tok, *tok, *tok, *tok, *tok, *tok, *tok),
 			fmt.Sprintf("%v %+v %#v", tok, tok, []sandbox.ConnectToken{*tok}),
 			fmt.Sprintf("%+v", struct{ Token sandbox.ConnectToken }{*tok})}
