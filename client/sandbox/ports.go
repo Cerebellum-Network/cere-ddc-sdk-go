@@ -111,8 +111,8 @@ func (r ConnectTokenRequest) validate() error {
 	if r.TTL < 0 {
 		return errors.New("sandbox: a connect token's TTL must not be negative (0 is the default, 1 hour)")
 	}
-	if seconds(r.TTL) > int64(MaxConnectTokenTTL/time.Second) {
-		return fmt.Errorf("sandbox: connect token TTL %s: at most 24 hours", r.TTL)
+	if r.TTL > MaxConnectTokenTTL {
+		return fmt.Errorf("sandbox: connect token TTL %s: at most %s", r.TTL, MaxConnectTokenTTL)
 	}
 	return nil
 }
