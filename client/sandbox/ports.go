@@ -103,22 +103,18 @@ type ConnectTokenRequest struct {
 	TTL time.Duration
 }
 
-// body is the request's JSON body: port and ttl_s, each left out when 0.
-func (r ConnectTokenRequest) body() (any, error) {
+// validate checks r as the API does.
+func (r ConnectTokenRequest) validate() error {
 	if r.Port < 0 || r.Port > 65535 {
-		return nil, fmt.Errorf("sandbox: connect token port %d: want 1 to 65535, or 0 for every port", r.Port)
+		return fmt.Errorf("sandbox: connect token port %d: want 1 to 65535, or 0 for every port", r.Port)
 	}
 	if r.TTL < 0 {
-		return nil, errors.New("sandbox: a connect token's TTL must not be negative (0 is the default, 1 hour)")
+		return errors.New("sandbox: a connect token's TTL must not be negative (0 is the default, 1 hour)")
 	}
-	ttl := seconds(r.TTL)
-	if ttl > int64(MaxConnectTokenTTL/time.Second) {
-		return nil, fmt.Errorf("sandbox: connect token TTL %s: at most 24 hours", r.TTL)
+	if seconds(r.TTL) > int64(MaxConnectTokenTTL/time.Second) {
+		return fmt.Errorf("sandbox: connect token TTL %s: at most 24 hours", r.TTL)
 	}
-	return struct {
-		Port int   `json:"port,omitempty"`
-		TTLS int64 `json:"ttl_s,omitempty"`
-	}{Port: r.Port, TTLS: ttl}, nil
+	return nil
 }
 
 // ConnectToken opens the private ports of one sandbox (one port, or every
@@ -172,14 +168,18 @@ var (
 // bucket's answers client.CodeForbidden); an ended sandbox answers
 // CodeNotRunning, and a network with no sandbox ingress CodeNotEnabled.
 func (sb *Sandbox) ConnectToken(ctx context.Context, r ConnectTokenRequest) (*ConnectToken, error) {
-	body, err := r.body()
-	if err != nil {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
 	c, err := sb.api()
 	if err != nil {
 		return nil, err
 	}
+	// port and ttl_s are left out when 0: every port, and the default TTL.
+	body := struct {
+		Port int   `json:"port,omitempty"`
+		TTLS int64 `json:"ttl_s,omitempty"`
+	}{Port: r.Port, TTLS: seconds(r.TTL)}
 	var out ConnectToken
 	err = c.Do(ctx, &client.Request{Method: http.MethodPost, Path: sb.path("/connect-token"), JSON: body}, &out)
 	if err != nil {
