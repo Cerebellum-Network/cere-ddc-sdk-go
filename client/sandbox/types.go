@@ -64,10 +64,6 @@ const (
 	CodeCursorExpired = "cursor_expired"
 	// CodeLimitWebhooks: the bucket has its 10 webhooks (409).
 	CodeLimitWebhooks = "limit_webhooks"
-	// CodePortsChanged: a port update conditional on the list its caller
-	// read found the sandbox's list changed since (409); nothing changed.
-	// SetPorts sends no such condition, so it never gets this code.
-	CodePortsChanged = "ports_changed"
 	// CodeNotEnabled: the network has no sandbox ingress, so no connect
 	// token can be minted (501).
 	CodeNotEnabled = "not_enabled"
