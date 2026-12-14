@@ -7,8 +7,10 @@
 //
 // or with what `cere login` saved (CERE_TOKEN, CERE_API_URL and the config
 // file are read as client.LoadConfig reads them). TestLive covers a sandbox's
-// calls, detached exec included; TestLiveRetainAndEvents a sandbox whose
-// command exits keeping files, its events and its usage by label. With
+// calls, detached exec, ports and connect tokens included (a private port is
+// read at the sandbox ingress when the network has one);
+// TestLiveRetainAndEvents a sandbox whose command exits keeping files, its
+// events and its usage by label. With
 // CERE_GRANT_FILE (an encoded grant) and CERE_KEY_FILE (the grant's subject,
 // an ed25519 seed in hex), TestLiveDelegation also creates a sandbox with
 // tokens minted beneath the grant. Everything it creates is labelled
@@ -23,7 +25,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -257,6 +261,39 @@ func TestLive(t *testing.T) {
 		t.Errorf("a rule naming an unknown credential: %v", err)
 	}
 
+	// Ports and connect tokens: a private port opened with a token, at the
+	// sandbox ingress when the network has one.
+	if err := sb.SetPorts(ctx, []sandbox.Port{{Port: 8081, Visibility: sandbox.PortPublic},
+		{Port: 8080, Visibility: sandbox.PortPrivate}}); err != nil {
+		t.Fatalf("set ports: %v", err)
+	}
+	if got := fmt.Sprint(sb.Ports); got != "[{8080 private} {8081 public}]" {
+		t.Errorf("ports after set: %s", got)
+	}
+	tok, err := sb.ConnectToken(ctx, sandbox.ConnectTokenRequest{Port: 8080, TTL: 5 * time.Minute})
+	switch {
+	case client.IsCode(err, sandbox.CodeNotEnabled):
+		t.Log("connect token: the network has no sandbox ingress")
+	case err != nil:
+		t.Fatalf("connect token: %v", err)
+	default:
+		if tok.Port != 8080 || tok.Token == "" || time.Until(tok.ExpiresAt) > 5*time.Minute+5*time.Second ||
+			time.Until(tok.ExpiresAt) < 4*time.Minute {
+			t.Errorf("connect token: %s", tok)
+		}
+		t.Logf("connect token: %s", tok)
+		all, err := sb.ConnectToken(ctx, sandbox.ConnectTokenRequest{})
+		if err != nil || all.Port != 0 || all.URL != "" || all.Token == "" {
+			t.Errorf("connect token for every port: %v %v", all, err)
+		}
+		if tok.URL != "" {
+			livePort(ctx, t, sb, tok)
+		}
+	}
+	if err := sb.SetPorts(ctx, nil); err != nil || len(sb.Ports) != 0 {
+		t.Errorf("set no ports: %v %v", sb.Ports, err)
+	}
+
 	// The bucket's and an agent's secrets.
 	bucketSecret := "gosdk-live-" + user
 	if err := sbx.SetSecret(ctx, sandbox.Secret{Name: bucketSecret, Value: "Bearer dummy", Hosts: []string{"httpbin.org"}}); err != nil {
@@ -359,6 +396,50 @@ func TestLive(t *testing.T) {
 	if err != nil || summary.Requests != int64(decisions[sandbox.DecisionAllowed]+decisions[sandbox.DecisionDenied]+decisions[sandbox.DecisionError]) ||
 		summary.Policy != int64(decisions[sandbox.DecisionPolicy]) || len(summary.ByHost) == 0 {
 		t.Errorf("egress summary: %+v %v (log %v)", summary, err, decisions)
+	}
+}
+
+// livePort serves /workspace/out on the sandbox's port 8080 and reads it at
+// the sandbox ingress: refused without the connect token, served with it.
+func livePort(ctx context.Context, t *testing.T, sb *sandbox.Sandbox, tok *sandbox.ConnectToken) {
+	t.Helper()
+	srv, err := sb.ExecDetach(ctx, sandbox.ExecRequest{Command: []string{"python", "-m", "http.server", "8080",
+		"--directory", "/workspace/out"}})
+	if err != nil {
+		t.Fatalf("start a server on port 8080: %v", err)
+	}
+	t.Logf("serving port 8080 (exec %s) at %s", srv.ExecID, tok.URL)
+	hc := &http.Client{Timeout: 30 * time.Second}
+	get := func(withToken bool) (int, string) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, tok.URL+"result.json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if withToken {
+			req.Header.Set(sandbox.HeaderConnectToken, tok.Token)
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+		return resp.StatusCode, string(b)
+	}
+	// The ingress applies a port change, and the server starts, within seconds.
+	var status int
+	var body string
+	for i := 0; i < 10; i++ {
+		if status, body = get(true); status == http.StatusOK {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if status != http.StatusOK || body != `{"ok":true}` {
+		t.Errorf("port 8080 with the connect token: %d %q", status, body)
+	}
+	if status, _ := get(false); status == http.StatusOK || status == 0 {
+		t.Errorf("port 8080 without a token: %d, want a refusal", status)
 	}
 }
 
