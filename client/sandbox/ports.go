@@ -130,8 +130,9 @@ func (r ConnectTokenRequest) validate() error {
 //
 // It is a credential: fmt (every verb) and slog, when it is the logged value,
 // never show Token, only what it opens and until when. encoding/json carries
-// it, so that it can be handed on; a slog JSON handler that logs a struct or
-// slice holding one encodes it that way.
+// it, so that it can be handed on, unlike client.StaticToken. So a logger that
+// encodes a value as JSON prints it: a slog JSON handler logging a struct or
+// slice that holds one, zap's Any, zerolog's Interface.
 type ConnectToken struct {
 	// Token is the token itself (sbxc_...).
 	Token string `json:"token"`
@@ -153,7 +154,8 @@ func (t ConnectToken) String() string {
 	return fmt.Sprintf("ConnectToken(port=%d, url=%s, expires_at=%s)", t.Port, t.URL, rfc3339(t.ExpiresAt))
 }
 
-// Format never shows the token, whatever the verb (%s, %v, %+v, %q, %x, ...).
+// Format never shows the token, whatever the verb (%s, %v, %+v, %q, %x, ...):
+// it writes String as it is, so %q does not quote it and %x does not encode it.
 func (t ConnectToken) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, t.String()) }
 
 // LogValue hides the token from log/slog.
