@@ -209,6 +209,20 @@ func TestConnectToken(t *testing.T) {
 	}
 }
 
+func TestConnectTokenString(t *testing.T) {
+	exp := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	for tok, want := range map[sandbox.ConnectToken]string{
+		{Token: "sbxc_a.very-secret", ExpiresAt: exp}:                                                    "ConnectToken(every port, expires_at=2026-12-14T12:00:00Z)",
+		{Token: "sbxc_b.very-secret", Port: 8080, URL: "https://8080-sb-1.sbx.example/", ExpiresAt: exp}: "ConnectToken(port=8080, url=https://8080-sb-1.sbx.example/, expires_at=2026-12-14T12:00:00Z)",
+		// A network with no sandbox domain answers no URL.
+		{Token: "sbxc_c.very-secret", Port: 8080, ExpiresAt: exp}: "ConnectToken(port=8080, expires_at=2026-12-14T12:00:00Z)",
+	} {
+		if got := tok.String(); got != want {
+			t.Errorf("String: %s, want %s", got, want)
+		}
+	}
+}
+
 func TestConnectTokenNeverPrints(t *testing.T) {
 	_, sbx := newFake(t)
 	sb, err := sbx.Create(ctx, sandbox.CreateRequest{Image: "alpine"})

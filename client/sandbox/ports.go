@@ -148,8 +148,11 @@ type ConnectToken struct {
 
 // String shows what the token opens and until when, never the token.
 func (t ConnectToken) String() string {
-	if t.Port == 0 {
+	switch {
+	case t.Port == 0:
 		return fmt.Sprintf("ConnectToken(every port, expires_at=%s)", rfc3339(t.ExpiresAt))
+	case t.URL == "":
+		return fmt.Sprintf("ConnectToken(port=%d, expires_at=%s)", t.Port, rfc3339(t.ExpiresAt))
 	}
 	return fmt.Sprintf("ConnectToken(port=%d, url=%s, expires_at=%s)", t.Port, t.URL, rfc3339(t.ExpiresAt))
 }
