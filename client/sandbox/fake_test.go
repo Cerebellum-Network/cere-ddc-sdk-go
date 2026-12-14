@@ -2,6 +2,7 @@ package sandbox_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -62,6 +63,7 @@ type fake struct {
 	connects   []string         // connect token bodies as sent
 	noIngress  bool             // the network has no sandbox ingress: connect tokens answer 501
 	forbidden  bool             // connect tokens answer 403, as to a token for another bucket
+	answerNone bool             // port updates and connect tokens answer 200 with {}
 }
 
 // fakeExec is a detached exec: the Exec as JSON, its body (for its key) and
@@ -281,7 +283,10 @@ func (f *fake) create(w http.ResponseWriter, r *http.Request) {
 		"usage": map[string]any{"wall_s": 0, "billing_basis": ""},
 	}
 	if ports, ok := body["ports"].([]any); ok {
-		keepPorts(sb, ports)
+		if err := keepPorts(sb, ports); err != nil {
+			apiError(w, 400, "invalid_request", err.Error())
+			return
+		}
 	}
 	if f.startAs == sandbox.StatusRunning {
 		sb["started_at"], sb["ready_at"] = now, now
@@ -505,6 +510,8 @@ func (f *fake) onSandbox(w http.ResponseWriter, r *http.Request, sb map[string]a
 		apiError(w, 410, "file_gone", "not retained")
 	case r.Method == http.MethodGet && len(rest) >= 1 && rest[0] == "exec":
 		f.readExec(w, r, id, rest[1:])
+	case (route == "PUT ports" || route == "POST connect-token") && f.answerNone:
+		reply(w, 200, map[string]any{})
 	case route == "POST connect-token" && f.noIngress:
 		apiError(w, 501, "not_enabled", "sandbox ingress is not enabled on this network")
 	case route == "POST connect-token" && f.forbidden:
@@ -598,17 +605,33 @@ func (f *fake) onSandbox(w http.ResponseWriter, r *http.Request, sb map[string]a
 }
 
 // keepPorts sets a sandbox's ports as the API answers them: sorted by port,
-// absent when there are none.
-func keepPorts(sb map[string]any, ports []any) {
+// absent when there are none. A port that is not an object with a numeric
+// port is refused.
+func keepPorts(sb map[string]any, ports []any) error {
+	for i, p := range ports {
+		if _, ok := portOf(p); !ok {
+			return fmt.Errorf("ports[%d]: want an object with a numeric port", i)
+		}
+	}
 	if len(ports) == 0 {
 		delete(sb, "ports")
-		return
+		return nil
 	}
 	ports = slices.Clone(ports)
 	slices.SortFunc(ports, func(a, b any) int {
-		return int(a.(map[string]any)["port"].(float64) - b.(map[string]any)["port"].(float64))
+		x, _ := portOf(a)
+		y, _ := portOf(b)
+		return cmp.Compare(x, y)
 	})
 	sb["ports"] = ports
+	return nil
+}
+
+// portOf is a port entry's number, as JSON decodes it.
+func portOf(p any) (float64, bool) {
+	m, _ := p.(map[string]any)
+	n, ok := m["port"].(float64)
+	return n, ok
 }
 
 // strictJSON decodes a body as the API does: a field it does not know is an
@@ -631,7 +654,10 @@ func (f *fake) setPorts(w http.ResponseWriter, r *http.Request, sb map[string]an
 		apiError(w, 400, "invalid_request", fmt.Sprintf("want a body with ports: %v", err))
 		return
 	}
-	keepPorts(sb, *body.Ports)
+	if err := keepPorts(sb, *body.Ports); err != nil {
+		apiError(w, 400, "invalid_request", err.Error())
+		return
+	}
 	reply(w, 200, sb)
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,20 @@ func TestSetPorts(t *testing.T) {
 	if got := strings.TrimSpace(f.portBodies[1]); got != `{"ports":[]}` || len(sb.Ports) != 0 {
 		t.Errorf("set none: body %s, ports %v", got, sb.Ports)
 	}
+	// The fake refuses a port that is not an object with a number, as the
+	// API does, rather than panic.
+	raw := &client.Request{Method: http.MethodPut, Path: "/v1/sandboxes/" + sb.ID + "/ports",
+		JSON: map[string]any{"ports": []any{"8080", map[string]any{"port": "x"}}}}
+	if err := sbx.Client().Do(ctx, raw, nil); client.StatusOf(err) != 400 {
+		t.Errorf("malformed ports: %v", err)
+	}
+	// An answer with no sandbox is an error, and sb is left as it was.
+	f.answerNone = true
+	err = sb.SetPorts(ctx, []sandbox.Port{{Port: 8080, Visibility: sandbox.PortPublic}})
+	if err == nil || !strings.Contains(err.Error(), "answered no sandbox") || sb.ID == "" || len(sb.Ports) != 0 {
+		t.Errorf("set ports answered {}: %v, sandbox %q ports %v", err, sb.ID, sb.Ports)
+	}
+	f.answerNone = false
 	_ = sb.Terminate(ctx, sandbox.TerminateOptions{})
 	err = sb.SetPorts(ctx, []sandbox.Port{{Port: 8080, Visibility: sandbox.PortPublic}})
 	if !client.IsCode(err, sandbox.CodeNotRunning) || client.StatusOf(err) != 409 || !sb.Ended() {
@@ -184,6 +199,14 @@ func TestConnectToken(t *testing.T) {
 	if len(f.connects) != n {
 		t.Errorf("%d bad requests reached the API", len(f.connects)-n)
 	}
+
+	// An answer with no token is an error.
+	f.answerNone = true
+	if tok, err := sb.ConnectToken(ctx, sandbox.ConnectTokenRequest{Port: 8080}); err == nil ||
+		!strings.Contains(err.Error(), "answered no token") || tok != nil {
+		t.Errorf("connect token answered {}: %v %v", tok, err)
+	}
+	f.answerNone = false
 
 	// The API's refusals, none retried.
 	calls := len(f.tokens)
