@@ -7,8 +7,9 @@
 //
 // or with what `cere login` saved (CERE_TOKEN, CERE_API_URL and the config
 // file are read as client.LoadConfig reads them). TestLive covers a sandbox's
-// calls, detached exec, ports and connect tokens included (a private port is
-// read at the sandbox ingress when the network has one);
+// calls, detached exec, ports and connect tokens included (a private port,
+// with and without its token, and a public port are read at the sandbox
+// ingress when the network has one);
 // TestLiveRetainAndEvents a sandbox whose command exits keeping files, its
 // events and its usage by label. With
 // CERE_GRANT_FILE (an encoded grant) and CERE_KEY_FILE (the grant's subject,
@@ -261,8 +262,8 @@ func TestLive(t *testing.T) {
 		t.Errorf("a rule naming an unknown credential: %v", err)
 	}
 
-	// Ports and connect tokens: a private port opened with a token, at the
-	// sandbox ingress when the network has one.
+	// Ports and connect tokens: a private port opened with a token and a public
+	// port with none, at the sandbox ingress when the network has one.
 	if err := sb.SetPorts(ctx, []sandbox.Port{{Port: 8081, Visibility: sandbox.PortPublic},
 		{Port: 8080, Visibility: sandbox.PortPrivate}}); err != nil {
 		t.Fatalf("set ports: %v", err)
@@ -399,24 +400,32 @@ func TestLive(t *testing.T) {
 	}
 }
 
-// livePort serves /workspace/out on the sandbox's port 8080 and reads it at
-// the sandbox ingress: refused without the connect token, served with it.
+// livePort serves /workspace/out on the sandbox's ports 8080 (private) and
+// 8081 (public) and reads them at the sandbox ingress: 8080 refused without
+// the connect token and served with it, 8081 served with no credential.
 func livePort(ctx context.Context, t *testing.T, sb *sandbox.Sandbox, tok *sandbox.ConnectToken) {
 	t.Helper()
-	srv, err := sb.ExecDetach(ctx, sandbox.ExecRequest{Command: []string{"python", "-m", "http.server", "8080",
-		"--directory", "/workspace/out"}})
-	if err != nil {
-		t.Fatalf("start a server on port 8080: %v", err)
+	public := strings.Replace(tok.URL, "://8080-", "://8081-", 1)
+	if public == tok.URL {
+		t.Fatalf("port 8080's URL %s: want https://8080-<sandbox id>.<sandbox domain>/", tok.URL)
 	}
-	t.Logf("serving port 8080 (exec %s) at %s", srv.ExecID, tok.URL)
+	for _, port := range []string{"8080", "8081"} {
+		srv, err := sb.ExecDetach(ctx, sandbox.ExecRequest{Command: []string{"python", "-m", "http.server", port,
+			"--directory", "/workspace/out"}})
+		if err != nil {
+			t.Fatalf("start a server on port %s: %v", port, err)
+		}
+		t.Logf("serving port %s (exec %s)", port, srv.ExecID)
+	}
+	t.Logf("private %s, public %s", tok.URL, public)
 	hc := &http.Client{Timeout: 30 * time.Second}
-	get := func(withToken bool) (int, string) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, tok.URL+"result.json", nil)
+	get := func(base, token string) (int, string) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"result.json", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if withToken {
-			req.Header.Set(sandbox.HeaderConnectToken, tok.Token)
+		if token != "" {
+			req.Header.Set(sandbox.HeaderConnectToken, token)
 		}
 		resp, err := hc.Do(req)
 		if err != nil {
@@ -426,20 +435,26 @@ func livePort(ctx context.Context, t *testing.T, sb *sandbox.Sandbox, tok *sandb
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
 		return resp.StatusCode, string(b)
 	}
-	// The ingress applies a port change, and the server starts, within seconds.
-	var status int
-	var body string
-	for i := 0; i < 10; i++ {
-		if status, body = get(true); status == http.StatusOK {
-			break
+	// The ingress applies a port change, and a server starts, within seconds.
+	served := func(base, token string) (int, string) {
+		var status int
+		var body string
+		for i := 0; i < 10; i++ {
+			if status, body = get(base, token); status == http.StatusOK {
+				break
+			}
+			time.Sleep(2 * time.Second)
 		}
-		time.Sleep(2 * time.Second)
+		return status, body
 	}
-	if status != http.StatusOK || body != `{"ok":true}` {
+	if status, body := served(tok.URL, tok.Token); status != http.StatusOK || body != `{"ok":true}` {
 		t.Errorf("port 8080 with the connect token: %d %q", status, body)
 	}
-	if status, _ := get(false); status == http.StatusOK || status == 0 {
+	if status, _ := get(tok.URL, ""); status == http.StatusOK || status == 0 {
 		t.Errorf("port 8080 without a token: %d, want a refusal", status)
+	}
+	if status, body := served(public, ""); status != http.StatusOK || body != `{"ok":true}` {
+		t.Errorf("port 8081, public, without a token: %d %q", status, body)
 	}
 }
 
