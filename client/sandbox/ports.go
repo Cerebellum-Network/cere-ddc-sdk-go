@@ -69,7 +69,9 @@ func checkPorts(ports []Port) error {
 // API's answer; an empty list makes every port private. The sandbox ingress
 // applies it within 5 seconds, to new requests; a connection already open
 // stays open. A starting sandbox may be changed; an ended one answers
-// CodeNotRunning.
+// CodeNotRunning. It does not send the API's optional expected list, so a
+// caller that reads sb.Ports, edits it and writes it back overwrites a change
+// made elsewhere in between.
 func (sb *Sandbox) SetPorts(ctx context.Context, ports []Port) error {
 	if err := checkPorts(ports); err != nil {
 		return err
