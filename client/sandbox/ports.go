@@ -163,10 +163,14 @@ func (t ConnectToken) String() string {
 // it writes String as it is, so %q does not quote it and %x does not encode it.
 func (t ConnectToken) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, t.String()) }
 
-// LogValue hides the token from log/slog.
+// LogValue hides the token from log/slog, and leaves out an empty URL as
+// String does.
 func (t ConnectToken) LogValue() slog.Value {
-	return slog.GroupValue(slog.Int("port", t.Port), slog.String("url", t.URL),
-		slog.String("expires_at", rfc3339(t.ExpiresAt)))
+	attrs := []slog.Attr{slog.Int("port", t.Port)}
+	if t.URL != "" {
+		attrs = append(attrs, slog.String("url", t.URL))
+	}
+	return slog.GroupValue(append(attrs, slog.String("expires_at", rfc3339(t.ExpiresAt)))...)
 }
 
 var (
