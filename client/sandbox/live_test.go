@@ -7,8 +7,11 @@
 //
 // or with what `cere login` saved (CERE_TOKEN, CERE_API_URL and the config
 // file are read as client.LoadConfig reads them). TestLive covers a sandbox's
-// calls, detached exec included; TestLiveRetainAndEvents a sandbox whose
-// command exits keeping files, its events and its usage by label. With
+// calls, detached exec, ports and connect tokens included (a private port,
+// with and without its token, and a public port are read at the sandbox
+// ingress when the network has one);
+// TestLiveRetainAndEvents a sandbox whose command exits keeping files, its
+// events and its usage by label. With
 // CERE_GRANT_FILE (an encoded grant) and CERE_KEY_FILE (the grant's subject,
 // an ed25519 seed in hex), TestLiveDelegation also creates a sandbox with
 // tokens minted beneath the grant. Everything it creates is labelled
@@ -23,7 +26,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -257,6 +262,39 @@ func TestLive(t *testing.T) {
 		t.Errorf("a rule naming an unknown credential: %v", err)
 	}
 
+	// Ports and connect tokens: a private port opened with a token and a public
+	// port with none, at the sandbox ingress when the network has one.
+	if err := sb.SetPorts(ctx, []sandbox.Port{{Port: 8081, Visibility: sandbox.PortPublic},
+		{Port: 8080, Visibility: sandbox.PortPrivate}}); err != nil {
+		t.Fatalf("set ports: %v", err)
+	}
+	if got := fmt.Sprint(sb.Ports); got != "[{8080 private} {8081 public}]" {
+		t.Errorf("ports after set: %s", got)
+	}
+	tok, err := sb.ConnectToken(ctx, sandbox.ConnectTokenRequest{Port: 8080, TTL: 5 * time.Minute})
+	switch {
+	case client.IsCode(err, sandbox.CodeNotEnabled):
+		t.Log("connect token: the network has no sandbox ingress")
+	case err != nil:
+		t.Fatalf("connect token: %v", err)
+	default:
+		if tok.Port != 8080 || tok.Token == "" || time.Until(tok.ExpiresAt) > 5*time.Minute+5*time.Second ||
+			time.Until(tok.ExpiresAt) < 4*time.Minute {
+			t.Errorf("connect token: %s", tok)
+		}
+		t.Logf("connect token: %s", tok)
+		all, err := sb.ConnectToken(ctx, sandbox.ConnectTokenRequest{})
+		if err != nil || all.Port != 0 || all.URL != "" || all.Token == "" {
+			t.Errorf("connect token for every port: %v %v", all, err)
+		}
+		if tok.URL != "" {
+			livePort(ctx, t, sb, tok)
+		}
+	}
+	if err := sb.SetPorts(ctx, nil); err != nil || len(sb.Ports) != 0 {
+		t.Errorf("set no ports: %v %v", sb.Ports, err)
+	}
+
 	// The bucket's and an agent's secrets.
 	bucketSecret := "gosdk-live-" + user
 	if err := sbx.SetSecret(ctx, sandbox.Secret{Name: bucketSecret, Value: "Bearer dummy", Hosts: []string{"httpbin.org"}}); err != nil {
@@ -359,6 +397,64 @@ func TestLive(t *testing.T) {
 	if err != nil || summary.Requests != int64(decisions[sandbox.DecisionAllowed]+decisions[sandbox.DecisionDenied]+decisions[sandbox.DecisionError]) ||
 		summary.Policy != int64(decisions[sandbox.DecisionPolicy]) || len(summary.ByHost) == 0 {
 		t.Errorf("egress summary: %+v %v (log %v)", summary, err, decisions)
+	}
+}
+
+// livePort serves /workspace/out on the sandbox's ports 8080 (private) and
+// 8081 (public) and reads them at the sandbox ingress: 8080 refused without
+// the connect token and served with it, 8081 served with no credential.
+func livePort(ctx context.Context, t *testing.T, sb *sandbox.Sandbox, tok *sandbox.ConnectToken) {
+	t.Helper()
+	public := strings.Replace(tok.URL, "://8080-", "://8081-", 1)
+	if public == tok.URL {
+		t.Fatalf("port 8080's URL %s: want https://8080-<sandbox id>.<sandbox domain>/", tok.URL)
+	}
+	for _, port := range []string{"8080", "8081"} {
+		srv, err := sb.ExecDetach(ctx, sandbox.ExecRequest{Command: []string{"python", "-m", "http.server", port,
+			"--directory", "/workspace/out"}})
+		if err != nil {
+			t.Fatalf("start a server on port %s: %v", port, err)
+		}
+		t.Logf("serving port %s (exec %s)", port, srv.ExecID)
+	}
+	t.Logf("private %s, public %s", tok.URL, public)
+	hc := &http.Client{Timeout: 30 * time.Second}
+	get := func(base, token string) (int, string) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"result.json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.Header.Set(sandbox.HeaderConnectToken, token)
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+		return resp.StatusCode, string(b)
+	}
+	// The ingress applies a port change, and a server starts, within seconds.
+	served := func(base, token string) (int, string) {
+		var status int
+		var body string
+		for i := 0; i < 10; i++ {
+			if status, body = get(base, token); status == http.StatusOK {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+		return status, body
+	}
+	if status, body := served(tok.URL, tok.Token); status != http.StatusOK || body != `{"ok":true}` {
+		t.Errorf("port 8080 with the connect token: %d %q", status, body)
+	}
+	if status, _ := get(tok.URL, ""); status == http.StatusOK || status == 0 {
+		t.Errorf("port 8080 without a token: %d, want a refusal", status)
+	}
+	if status, body := served(public, ""); status != http.StatusOK || body != `{"ok":true}` {
+		t.Errorf("port 8081, public, without a token: %d %q", status, body)
 	}
 }
 

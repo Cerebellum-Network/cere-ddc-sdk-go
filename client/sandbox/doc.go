@@ -34,6 +34,11 @@
 //     (CreateRequest.RegistryCredential).
 //   - Labels, to list its sandboxes, filter their events and split usage
 //     (Service.UsageByLabel, Service.UsageSummary).
+//   - Ports: nothing outside reaches a port of the sandbox until its owner
+//     opens it, at https://<port>-<sandbox id>.<sandbox domain>. A public
+//     port (CreateRequest.Ports, Sandbox.SetPorts) needs no credential; a
+//     private one, every port's default, a connect token
+//     (Sandbox.ConnectToken) or a DDC access token for the bucket.
 //
 // A create with an IdempotencyKey is safe to repeat: a repeat answers the
 // sandbox the first one made (Sandbox.Replayed). CreateRequest.Retain keeps

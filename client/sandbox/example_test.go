@@ -111,3 +111,24 @@ func ExampleSandbox_Allow() {
 	fmt.Println(len(rules), "rules")
 	_, _ = sb.RemoveEgress(ctx, "pypi.org")
 }
+
+// Open a sandbox's web app to one person for 15 minutes: port 8080 stays
+// private, and the connect token opens it.
+func ExampleSandbox_ConnectToken() {
+	ctx := context.Background()
+	c, _ := client.NewFromEnv()
+	sb, _ := sandbox.New(c).Get(ctx, "sb-01jdx3q4w8m2v6r9t0kz5c7b1n")
+
+	// A health check anyone may call; every port not listed stays private.
+	if err := sb.SetPorts(ctx, []sandbox.Port{{Port: 9090, Visibility: sandbox.PortPublic}}); err != nil {
+		log.Fatal(err)
+	}
+	tok, err := sb.ConnectToken(ctx, sandbox.ConnectTokenRequest{Port: 8080, TTL: 15 * time.Minute})
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Send tok.Token in the sandbox.HeaderConnectToken header, or as the
+	// sandbox.QueryConnectToken query parameter where no header can be set.
+	// Printing tok shows what it opens, never the token.
+	fmt.Println(tok)
+}
