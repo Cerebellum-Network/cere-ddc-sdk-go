@@ -8,11 +8,13 @@ import (
 	"time"
 
 	gsrpc "github.com/centrifuge/go-substrate-rpc-client/v4"
+	"github.com/centrifuge/go-substrate-rpc-client/v4/client"
 	"github.com/centrifuge/go-substrate-rpc-client/v4/registry"
 	"github.com/centrifuge/go-substrate-rpc-client/v4/registry/exec"
 	"github.com/centrifuge/go-substrate-rpc-client/v4/registry/parser"
 	"github.com/centrifuge/go-substrate-rpc-client/v4/registry/retriever"
 	"github.com/centrifuge/go-substrate-rpc-client/v4/registry/state"
+	"github.com/centrifuge/go-substrate-rpc-client/v4/rpc"
 	"github.com/centrifuge/go-substrate-rpc-client/v4/types"
 	"golang.org/x/sync/errgroup"
 
@@ -42,13 +44,39 @@ type Client struct {
 	DdcPayouts   pallets.DdcPayoutsApi
 }
 
-func NewClient(url string) (*Client, error) {
-	substrateApi, err := gsrpc.NewSubstrateAPI(url)
+// ClientOption configures a Client.
+type ClientOption func(*clientOptions)
+
+type clientOptions struct {
+	requestTimeout time.Duration
+}
+
+// WithRequestTimeout bounds every RPC call the client makes, including the per-block reads
+// ListenEvents makes. A call that runs past it fails with context.DeadlineExceeded instead of
+// waiting forever on a connection that stopped answering. Zero or a negative value sets no bound.
+func WithRequestTimeout(timeout time.Duration) ClientOption {
+	return func(o *clientOptions) {
+		o.requestTimeout = timeout
+	}
+}
+
+func NewClient(url string, opts ...ClientOption) (*Client, error) {
+	var options clientOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
+
+	cl, err := client.Connect(url)
+	if err != nil {
+		return nil, err
+	}
+	substrateApi, err := substrateAPIOver(cl, options.requestTimeout)
 	if err != nil {
 		return nil, err
 	}
 	meta, err := substrateApi.RPC.State.GetMetadataLatest()
 	if err != nil {
+		substrateApi.Client.Close()
 		return nil, err
 	}
 
@@ -60,6 +88,50 @@ func NewClient(url string) (*Client, error) {
 		DdcNodes:        pallets.NewDdcNodesApi(substrateApi, meta),
 		DdcPayouts:      pallets.NewDdcPayoutsApi(substrateApi, meta),
 	}, nil
+}
+
+// Close closes the client's connection to the chain.
+func (c *Client) Close() {
+	c.SubstrateAPI.Client.Close()
+}
+
+// substrateAPIOver builds the API over cl, bounding each call by requestTimeout when it is
+// positive. It closes cl when the API cannot be built.
+func substrateAPIOver(cl client.Client, requestTimeout time.Duration) (*gsrpc.SubstrateAPI, error) {
+	cl = withRequestTimeout(cl, requestTimeout)
+	newRPC, err := rpc.NewRPC(cl)
+	if err != nil {
+		cl.Close()
+		return nil, err
+	}
+
+	return &gsrpc.SubstrateAPI{RPC: newRPC, Client: cl}, nil
+}
+
+func withRequestTimeout(cl client.Client, timeout time.Duration) client.Client {
+	if timeout <= 0 {
+		return cl
+	}
+
+	return deadlineClient{Client: cl, timeout: timeout}
+}
+
+// deadlineClient bounds every call on the connection it wraps. gsrpc calls with
+// context.Background(), so a response that never arrives would otherwise block forever.
+type deadlineClient struct {
+	client.Client
+	timeout time.Duration
+}
+
+func (d deadlineClient) Call(result interface{}, method string, args ...interface{}) error {
+	return d.CallContext(context.Background(), result, method, args...)
+}
+
+func (d deadlineClient) CallContext(ctx context.Context, result interface{}, method string, args ...interface{}) error {
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+
+	return d.Client.CallContext(ctx, result, method, args...)
 }
 
 // ListenEvents listens for blockchain events and sequentially calls registered events listeners to
