@@ -57,7 +57,11 @@ func (s *secp256k1Scheme) Verify(data []byte, signature []byte) bool {
 }
 
 func verifySecp256k1(publicKey []byte, data []byte, signature []byte) bool {
+	if len(signature) != crypto.SignatureLength {
+		return false
+	}
 	hash := crypto.Keccak256Hash(data).Bytes()
 
-	return crypto.VerifySignature(publicKey, hash, signature[:len(signature)-1])
+	// The last byte is the recovery id, which verification does not use.
+	return crypto.VerifySignature(publicKey, hash, signature[:crypto.RecoveryIDOffset])
 }

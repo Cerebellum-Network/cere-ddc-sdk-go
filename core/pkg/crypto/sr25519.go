@@ -17,6 +17,11 @@ type sr25519Scheme struct {
 
 const Sr25519 SchemeName = "sr25519"
 
+const (
+	sr25519PublicKeySize = 32
+	sr25519SignatureSize = 64
+)
+
 var signingContext = []byte("substrate")
 
 func createSr25519Scheme(seed []byte) (Scheme, error) {
@@ -96,14 +101,20 @@ func verifySr25519(pubKey []byte, data []byte, signature []byte) bool {
 }
 
 func getSchnorrkelPublicKey(pubKey []byte) (*schnorrkel.PublicKey, error) {
-	in := [32]byte{}
+	if len(pubKey) != sr25519PublicKeySize {
+		return nil, fmt.Errorf("public key is %d bytes, want %d", len(pubKey), sr25519PublicKeySize)
+	}
+	in := [sr25519PublicKeySize]byte{}
 	copy(in[:], pubKey)
 	publicKey := &schnorrkel.PublicKey{}
 	return publicKey, publicKey.Decode(in)
 }
 
 func getSchnorrkelSignature(signature []byte) (*schnorrkel.Signature, error) {
-	in := [64]byte{}
+	if len(signature) != sr25519SignatureSize {
+		return nil, fmt.Errorf("signature is %d bytes, want %d", len(signature), sr25519SignatureSize)
+	}
+	in := [sr25519SignatureSize]byte{}
 	copy(in[:], signature)
 	sign := &schnorrkel.Signature{}
 	return sign, sign.Decode(in)

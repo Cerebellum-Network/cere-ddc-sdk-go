@@ -147,7 +147,7 @@ func newTestClient(t *testing.T, url string, clock *fakeClock, extra ...Option) 
 	opts := append(testOptions(), WithClock(clock.now))
 	opts = append(opts, extra...)
 
-	client, err := New(url, opts...)
+	client, err := New(url, append([]Option{WithInsecureHTTP()}, opts...)...)
 	require.NoError(t, err)
 
 	return client
@@ -1897,12 +1897,12 @@ func TestClientUnknownBucketIsADenialForTheAuthorizer(t *testing.T) {
 }
 
 func TestNewAppliesTheRequestTimeoutToTheDefaultHTTPClient(t *testing.T) {
-	client, err := New("http://indexer.invalid", WithRequestTimeout(10*time.Second))
+	client, err := New("https://indexer.invalid", WithRequestTimeout(10*time.Second))
 	require.NoError(t, err)
 	assert.Equal(t, 10*time.Second, client.httpClient.Timeout)
 }
 
 func TestNewRejectsBalanceTTLAboveOwnershipTTL(t *testing.T) {
-	_, err := New("http://indexer.invalid", WithTTLs(30*time.Second, 10*time.Minute))
+	_, err := New("https://indexer.invalid", WithTTLs(30*time.Second, 10*time.Minute))
 	require.ErrorContains(t, err, "must not exceed ownership TTL")
 }

@@ -64,6 +64,11 @@ func (e *ed25519Scheme) PublicKeyHex() string {
 }
 
 func verifyEd25519(publicKey []byte, data []byte, signature []byte) bool {
+	// ed25519.Verify panics on a public key of any other length.
+	if len(publicKey) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
+		return false
+	}
+
 	verified := ed25519.Verify(publicKey, data, signature)
 
 	if !verified {

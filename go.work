@@ -5,5 +5,4 @@ use (
 	./contract
 	./core
 	./test
-	dac
 )

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,7 @@ type Client struct {
 	graceWindow    time.Duration
 	requestTimeout time.Duration
 	cacheSize      int
+	insecureHTTP   bool
 
 	cache *cache[uint64, entry]
 	// delegatesCache holds owner-scoped delegate answers under the same
@@ -122,7 +124,15 @@ func WithGraceWindow(d time.Duration) Option {
 	return func(c *Client) { c.graceWindow = d }
 }
 
-// New builds a Client for the contract served at baseURL. It fails rather than
+// WithInsecureHTTP allows an http:// base URL and redirects to http:// URLs.
+// Answers read over http are not authenticated, so use it only for tests and
+// for an index reached over a network you trust.
+func WithInsecureHTTP() Option {
+	return func(c *Client) { c.insecureHTTP = true }
+}
+
+// New builds a Client for the contract served at baseURL, which must be an
+// https:// URL unless WithInsecureHTTP is given. It fails rather than
 // starting with a configuration that cannot serve, so a misconfigured consumer
 // dies at boot instead of denying every request at runtime.
 func New(baseURL string, opts ...Option) (*Client, error) {
@@ -149,8 +159,34 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 		transport.MaxIdleConnsPerHost = defaultMaxIdleConnsPerHost
 		c.httpClient = &http.Client{Transport: transport, Timeout: c.requestTimeout}
 	}
+	if !c.insecureHTTP {
+		c.httpClient = httpsOnly(c.httpClient)
+	}
 
 	return c, nil
+}
+
+// maxRedirects is net/http's default limit, which a CheckRedirect replaces.
+const maxRedirects = 10
+
+// httpsOnly returns a copy of h that does not follow a redirect to a URL that is
+// not https. The caller's client is left unchanged.
+func httpsOnly(h *http.Client) *http.Client {
+	limited := *h
+	next := h.CheckRedirect
+	limited.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" {
+			return fmt.Errorf("indexer: redirect to a %s:// URL needs WithInsecureHTTP", req.URL.Scheme)
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("indexer: stopped after %d redirects", maxRedirects)
+		}
+		return nil
+	}
+	return &limited
 }
 
 // validate rejects a configuration that could not serve a lookup.
@@ -158,8 +194,15 @@ func (c *Client) validate() error {
 	if c.baseURL == "" {
 		return ErrNotConfigured
 	}
-	if !strings.HasPrefix(c.baseURL, "http://") && !strings.HasPrefix(c.baseURL, "https://") {
-		return fmt.Errorf("%w: %q must be http:// or https://", ErrNotConfigured, c.baseURL)
+	u, err := url.Parse(c.baseURL)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNotConfigured, err)
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return fmt.Errorf("%w: %q must be https://host[:port][/path]", ErrNotConfigured, c.baseURL)
+	}
+	if u.Scheme == "http" && !c.insecureHTTP {
+		return fmt.Errorf("%w: %q must be https://, or pass WithInsecureHTTP", ErrNotConfigured, c.baseURL)
 	}
 	for _, f := range []struct {
 		name string
