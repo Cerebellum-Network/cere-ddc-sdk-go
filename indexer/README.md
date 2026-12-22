@@ -33,5 +33,6 @@ page, err := index.ListBuckets(ctx, ownerPubKey, indexer.BucketsQuery{After: 0, 
 
 - **Fails closed.** When the index cannot be reached and no recent enough answer is cached, lookups return an error, never a permissive default. An outage is never reported as "no delegates" or "no buckets".
 - **Caches** each bucket and delegates answer in a bounded LRU for 15 seconds (the balance TTL). When a refresh fails, it serves the cached answer for up to 2 more minutes (the grace window), never once the answer is an hour old (the ownership TTL). Concurrent lookups of the same key share one request. Owner listings are not cached.
+- **HTTPS only.** An `http://` base URL is rejected and a redirect to `http://` is not followed, unless you pass `WithInsecureHTTP()` for tests or a trusted network.
 - **Tunable** with `WithTTLs`, `WithGraceWindow`, `WithRequestTimeout`, `WithCacheSize`, `WithHTTPClient` and `WithClock`.
 - **Server side:** `contract.go` holds the wire types (`BucketResponse`, `BucketsResponse`, `DelegatesResponse`, `ErrorResponse`) and paths, for implementations of the contract.
