@@ -180,42 +180,59 @@ func (b *blockchainClient) listenContractEvents() error {
 							continue
 						}
 
-						// Identify the event by matching one of its topics against known signatures. The topics are sorted so
-						// the the needed one may be in the arbitrary position.
-						var dispatchEntry ContractEventDispatchEntry
-						found := false
-						for _, topic := range e.Topics {
-							dispatchEntry, found = b.eventDispatcher[topic]
-							if found {
-								break
-							}
-						}
-						if !found {
-							log.WithField("block", evt.Block.Hex()).
-								Warnf("Unknown event emitted by our contract: %x", e.Data[:16])
-							continue
-						}
-
-						if dispatchEntry.Handler == nil {
-							log.WithField("block", evt.Block.Hex()).WithField("event", dispatchEntry.ArgumentType.Name()).
-								Debug("Event unhandeled")
-							continue
-						}
-						args := reflect.New(dispatchEntry.ArgumentType).Interface()
-						if err := codec.Decode(e.Data[1:], args); err != nil {
-							log.WithError(err).WithField("block", evt.Block.Hex()).
-								WithField("event", dispatchEntry.ArgumentType.Name()).
-								Errorf("Cannot decode event data %x", e.Data)
-						}
-						log.WithField("block", evt.Block.Hex()).WithField("event", dispatchEntry.ArgumentType.Name()).
-							Debugf("Event args: %x", e.Data)
-						dispatchEntry.Handler(args)
+						b.dispatchContractEvent(evt.Block.Hex(), e.Topics, e.Data)
 					}
 				}
 			}
 		}
 	}()
 	return nil
+}
+
+// dispatchContractEvent hands one event of our contract to its handler. The
+// event data comes from the chain and may be of any length.
+func (b *blockchainClient) dispatchContractEvent(block string, topics []types.Hash, data []byte) {
+	// Identify the event by matching one of its topics against known signatures. The topics are sorted so
+	// the needed one may be in an arbitrary position.
+	var dispatchEntry ContractEventDispatchEntry
+	found := false
+	for _, topic := range topics {
+		dispatchEntry, found = b.eventDispatcher[topic]
+		if found {
+			break
+		}
+	}
+	if !found {
+		prefix := data
+		if len(prefix) > 16 {
+			prefix = prefix[:16]
+		}
+		log.WithField("block", block).Warnf("Unknown event emitted by our contract: %x", prefix)
+		return
+	}
+
+	if dispatchEntry.Handler == nil {
+		log.WithField("block", block).WithField("event", dispatchEntry.ArgumentType.Name()).
+			Debug("Event unhandeled")
+		return
+	}
+
+	// The first byte is the event's index in the contract; its arguments follow.
+	if len(data) == 0 {
+		log.WithField("block", block).WithField("event", dispatchEntry.ArgumentType.Name()).
+			Error("Event carries no data")
+		return
+	}
+	args := reflect.New(dispatchEntry.ArgumentType).Interface()
+	if err := codec.Decode(data[1:], args); err != nil {
+		log.WithError(err).WithField("block", block).
+			WithField("event", dispatchEntry.ArgumentType.Name()).
+			Errorf("Cannot decode event data %x", data)
+		return
+	}
+	log.WithField("block", block).WithField("event", dispatchEntry.ArgumentType.Name()).
+		Debugf("Event args: %x", data)
+	dispatchEntry.Handler(args)
 }
 
 func (b *blockchainClient) CallToReadEncoded(contractAddressSS58 string, fromAddress string, method []byte, args ...interface{}) (string, error) {
