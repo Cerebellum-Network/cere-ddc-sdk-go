@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"slices"
 
 	mh "github.com/multiformats/go-multihash"
 	"google.golang.org/protobuf/proto"
@@ -41,16 +42,18 @@ type recordVerifier struct {
 }
 
 // WithBucketOwners makes ResolveName accept records signed by the bucket's
-// on-chain owner, which it asks owners for on every call. The indexer module's
-// Client is one such index, and caches its answers.
+// on-chain owner or one of the owner's honored delegates, the accounts
+// auth.Authorizer lets act for the owner. It asks owners on every call, and a
+// failed lookup fails the call. The indexer module's Client is one such index,
+// and caches its answers.
 func WithBucketOwners(owners auth.BucketOwnerIndex) Option {
 	return func(c *Client) { c.verify.owners = owners }
 }
 
 // WithTrustedRecordSigners makes ResolveName accept records from the signers
-// policy approves, such as accounts the bucket owner lets write names. It is
-// asked only about validly signed records that neither the client's own key nor
-// the bucket owner signed. An error from policy fails the call.
+// policy approves, such as accounts that write names with an access token the
+// bucket owner gave them. It is asked only about validly signed records whose
+// signer is not already trusted. An error from policy fails the call.
 func WithTrustedRecordSigners(policy func(context.Context, RecordRef) (bool, error)) Option {
 	return func(c *Client) { c.verify.policy = policy }
 }
@@ -96,7 +99,9 @@ func (c *Client) trustsSigner(ctx context.Context, ref RecordRef) (bool, error) 
 		if err != nil {
 			return false, fmt.Errorf("bucket owner: %w", err)
 		}
-		if bytes.Equal(bucket.Owner, ref.Signer) {
+		// Delegates stand in for an owner, so they count only when it is known.
+		if len(bucket.Owner) > 0 && (bytes.Equal(bucket.Owner, ref.Signer) ||
+			slices.ContainsFunc(bucket.Delegates, func(d []byte) bool { return bytes.Equal(d, ref.Signer) })) {
 			return true, nil
 		}
 	}

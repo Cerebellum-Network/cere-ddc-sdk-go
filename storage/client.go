@@ -165,6 +165,10 @@ func (c *Client) PutPiece(ctx context.Context, bucketID uint64, content io.Reade
 	if err != nil {
 		return "", fmt.Errorf("put piece: %w", err)
 	}
+	hasher, err := newContentHasher()
+	if err != nil {
+		return "", fmt.Errorf("put piece: %w", err)
+	}
 	// Cancelling this context is how an abandoned upload is aborted, and it
 	// releases the stream however PutPiece returns.
 	ctx, cancel := context.WithCancel(ctx)
@@ -178,10 +182,6 @@ func (c *Client) PutPiece(ctx context.Context, bucketID uint64, content io.Reade
 		Metadata: &fileapi.PutRawPieceRequest_Metadata{BucketId: bucketID, Size: uint64(size)},
 	}}); err != nil {
 		return "", sendFailed(stream, "send metadata", err)
-	}
-	hasher, err := newContentHasher()
-	if err != nil {
-		return "", fmt.Errorf("put piece: %w", err)
 	}
 	var sent int64
 	for {

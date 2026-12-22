@@ -95,6 +95,11 @@ func TestResolveNameChecksTheRecord(t *testing.T) {
 	ownedBy := func(s auth.Signer) storage.Option {
 		return storage.WithBucketOwners(owners{result: auth.LookupResult{Owner: s.PublicKey()}})
 	}
+	delegatedTo := func(s auth.Signer) storage.Option {
+		return storage.WithBucketOwners(owners{result: auth.LookupResult{
+			Owner: owner.PublicKey(), Delegates: [][]byte{srOwner.PublicKey(), s.PublicKey()},
+		}})
+	}
 	trust := func(s auth.Signer) storage.Option {
 		return storage.WithTrustedRecordSigners(func(_ context.Context, ref storage.RecordRef) (bool, error) {
 			assert.Equal(t, testBucket, ref.BucketID)
@@ -113,6 +118,7 @@ func TestResolveNameChecksTheRecord(t *testing.T) {
 	}{
 		"own key":                  {record: good(owner), opts: []storage.Option{storage.WithRecordSigner(owner)}},
 		"bucket owner":             {record: good(owner), opts: []storage.Option{ownedBy(owner)}},
+		"owner's delegate":         {record: good(stranger), opts: []storage.Option{delegatedTo(stranger)}},
 		"sr25519 bucket owner":     {record: good(srOwner), opts: []storage.Option{ownedBy(srOwner)}},
 		"wallet-wrapped signature": {record: good(wrappedSigner(owner)), opts: []storage.Option{ownedBy(owner)}},
 		"approved by the policy":   {record: good(stranger), opts: []storage.Option{ownedBy(owner), trust(stranger)}},
@@ -127,6 +133,11 @@ func TestResolveNameChecksTheRecord(t *testing.T) {
 		"nobody configured": {record: good(owner), reason: "not trusted"},
 		"bucket without a known owner": {
 			record: good(owner), opts: []storage.Option{storage.WithBucketOwners(owners{})}, reason: "not trusted",
+		},
+		"delegate of a bucket without a known owner": {
+			record: good(stranger),
+			opts:   []storage.Option{storage.WithBucketOwners(owners{result: auth.LookupResult{Delegates: [][]byte{stranger.PublicKey()}}})},
+			reason: "not trusted",
 		},
 		"changed cid": {
 			record: edit(good(owner), func(r *cnsapi.Record) { r.Cid = other }), opts: []storage.Option{ownedBy(owner)}, reason: "signature is invalid",

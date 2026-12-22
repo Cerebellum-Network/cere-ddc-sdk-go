@@ -30,7 +30,7 @@ nodeCID, err := client.PutNode(ctx, bucketID, &dagapi.Node{
 })
 err = client.PutName(ctx, bucketID, "site", nodeCID)
 
-// Later, anywhere:
+// Later, with the same client. Another reader also needs WithBucketOwners, see below.
 cid, err := client.ResolveName(ctx, bucketID, "site") // errors.Is(err, storage.ErrNameNotFound) if unset
 node, err := client.GetNode(ctx, bucketID, cid)
 ```
@@ -42,10 +42,14 @@ node, err := client.GetNode(ctx, bucketID, cid)
 `ResolveName` returns `ErrRecordRejected` unless the record is for the requested name, its signature is valid, and its signer is trusted for the bucket. These signers are trusted:
 
 - the client's own key (`WithRecordSigner`)
-- the bucket's on-chain owner, with `WithBucketOwners(index)`, where `index` is any `auth.BucketOwnerIndex`, such as the [indexer](../indexer) client
-- keys your own policy approves, with `WithTrustedRecordSigners`, for example accounts the owner lets write names
+- the bucket's on-chain owner and the owner's on-chain proxy delegates, with `WithBucketOwners(index)`, where `index` is any `auth.BucketOwnerIndex`, such as the [indexer](../indexer) client
+- keys your own policy approves, with `WithTrustedRecordSigners`
+
+An account that writes names with an access token from the owner signs them with its own key. Unless it is also an on-chain delegate, readers must approve that key with `WithTrustedRecordSigners`.
 
 A reader that sets none of these resolves nothing, so most readers want `WithBucketOwners`. `WithoutRecordVerification` turns the checks off and trusts the node to map names to the right CIDs.
+
+With `WithBucketOwners`, resolving a name also depends on the index: when it cannot answer, `ResolveName` returns its error, even if the storage node is healthy. The indexer client bridges short outages from its cache, by default for up to about 2 minutes after a bucket's answer goes stale.
 
 A record's signature does not cover the bucket id or a version, so a record the same key signed for the same name in another bucket, or an earlier one, still passes.
 
