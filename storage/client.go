@@ -66,6 +66,7 @@ type Client struct {
 	cns    cnsapi.CnsApiClient
 	token  func(context.Context) (string, error)
 	signer auth.Signer
+	verify recordVerifier
 }
 
 // Option configures a Client.
@@ -88,7 +89,8 @@ func WithTokenSource(source func(context.Context) (string, error)) Option {
 
 // WithRecordSigner sets the key that signs CNS records in PutName. The storage
 // node checks that a record verifies under the key it names; whether the caller
-// may point the name is a question for the access token.
+// may point the name is a question for the access token. ResolveName accepts
+// records signed by this key.
 func WithRecordSigner(signer auth.Signer) Option {
 	return func(c *Client) { c.signer = signer }
 }
@@ -146,7 +148,8 @@ func (c *Client) withToken(ctx context.Context, opts []CallOption) (context.Cont
 // CID. It streams a metadata message announcing the bucket and size, then the
 // content in PieceChunkSize messages. The node rejects a body that disagrees
 // with the announced size, so size must be exact; PutPiece checks it before the
-// node does.
+// node does. The CID the node answers must be the content's own; any other is
+// ErrCIDMismatch.
 //
 // When PutPiece gives up part-way (the content is shorter or longer than size,
 // or reading it fails) it cancels the stream rather than closing it, so the node
@@ -176,6 +179,10 @@ func (c *Client) PutPiece(ctx context.Context, bucketID uint64, content io.Reade
 	}}); err != nil {
 		return "", sendFailed(stream, "send metadata", err)
 	}
+	hasher, err := newContentHasher()
+	if err != nil {
+		return "", fmt.Errorf("put piece: %w", err)
+	}
 	var sent int64
 	for {
 		// A fresh buffer per message: gRPC may still read a sent message after
@@ -188,6 +195,7 @@ func (c *Client) PutPiece(ctx context.Context, bucketID uint64, content io.Reade
 			if sent > size {
 				return "", fmt.Errorf("put piece: content is longer than the announced %d bytes", size)
 			}
+			_, _ = hasher.Write(buf[:n]) // a hash.Hash never returns an error
 			if err := stream.Send(&fileapi.PutRawPieceRequest{Body: &fileapi.PutRawPieceRequest_Content_{
 				Content: &fileapi.PutRawPieceRequest_Content{Data: buf[:n]},
 			}}); err != nil {
@@ -208,6 +216,9 @@ func (c *Client) PutPiece(ctx context.Context, bucketID uint64, content io.Reade
 	if err != nil {
 		return "", fmt.Errorf("put piece: %w", err)
 	}
+	if err := checkCID(resp.GetCid(), cid.ContentTypeRaw, hasher.Sum(nil)); err != nil {
+		return "", fmt.Errorf("put piece: %w", err)
+	}
 	return CIDString(resp.GetCid())
 }
 
@@ -225,7 +236,8 @@ func sendFailed(stream fileapi.FileApi_PutRawPieceClient, step string, err error
 	return fmt.Errorf("put piece: %s: %w", step, err)
 }
 
-// PutNode stores a DAG node and returns the CID the node computed for it.
+// PutNode stores a DAG node and returns the CID the storage node computed for
+// it, or ErrCIDMismatch when that is not the CID of node.
 func (c *Client) PutNode(ctx context.Context, bucketID uint64, node *dagapi.Node, opts ...CallOption) (string, error) {
 	ctx, err := c.withToken(ctx, opts)
 	if err != nil {
@@ -235,10 +247,14 @@ func (c *Client) PutNode(ctx context.Context, bucketID uint64, node *dagapi.Node
 	if err != nil {
 		return "", fmt.Errorf("put node: %w", err)
 	}
+	if err := checkNode(resp.GetCid(), node); err != nil {
+		return "", fmt.Errorf("put node: %w", err)
+	}
 	return CIDString(resp.GetCid())
 }
 
-// GetNode reads a DAG node by CID.
+// GetNode reads a DAG node by CID. A node whose content does not hash to id is
+// ErrCIDMismatch.
 func (c *Client) GetNode(ctx context.Context, bucketID uint64, id string, opts ...CallOption) (*dagapi.Node, error) {
 	raw, err := CIDBytes(id)
 	if err != nil {
@@ -254,6 +270,9 @@ func (c *Client) GetNode(ctx context.Context, bucketID uint64, id string, opts .
 	}
 	if resp.GetNode() == nil {
 		return nil, fmt.Errorf("get node %s: empty response", id)
+	}
+	if err := checkNode(raw, resp.GetNode()); err != nil {
+		return nil, fmt.Errorf("get node %s: %w", id, err)
 	}
 	return resp.GetNode(), nil
 }
@@ -286,6 +305,15 @@ func (c *Client) PutName(ctx context.Context, bucketID uint64, name, id string, 
 // ResolveName returns the CID a CNS name in the bucket points at. It returns an
 // error wrapping ErrNameNotFound only when the node says the bucket has no such
 // name.
+//
+// The record must be for name, carry a valid signature, and be signed by a key
+// trusted for the bucket: the client's own (WithRecordSigner), the bucket owner
+// (WithBucketOwners) or one the caller approves (WithTrustedRecordSigners). Any
+// other record is ErrRecordRejected, so a client with none of those options
+// resolves nothing. WithoutRecordVerification turns the checks off.
+//
+// The signature does not cover the bucket or a version. A record its signer
+// wrote for the same name in another bucket, or an earlier one, still passes.
 func (c *Client) ResolveName(ctx context.Context, bucketID uint64, name string, opts ...CallOption) (string, error) {
 	ctx, err := c.withToken(ctx, opts)
 	if err != nil {
@@ -300,6 +328,9 @@ func (c *Client) ResolveName(ctx context.Context, bucketID uint64, name string, 
 	}
 	if len(resp.GetRecord().GetCid()) == 0 {
 		return "", fmt.Errorf("resolve name %q: record carries no cid", name)
+	}
+	if err := c.verifyRecord(ctx, bucketID, name, resp.GetRecord()); err != nil {
+		return "", fmt.Errorf("resolve name %q: %w", name, err)
 	}
 	return CIDString(resp.GetRecord().GetCid())
 }

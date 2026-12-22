@@ -35,6 +35,20 @@ cid, err := client.ResolveName(ctx, bucketID, "site") // errors.Is(err, storage.
 node, err := client.GetNode(ctx, bucketID, cid)
 ```
 
+## Checks on what a node returns
+
+`PutPiece`, `PutNode` and `GetNode` check that the content and its CID belong together, and return `ErrCIDMismatch` when they do not.
+
+`ResolveName` returns `ErrRecordRejected` unless the record is for the requested name, its signature is valid, and its signer is trusted for the bucket. These signers are trusted:
+
+- the client's own key (`WithRecordSigner`)
+- the bucket's on-chain owner, with `WithBucketOwners(index)`, where `index` is any `auth.BucketOwnerIndex`, such as the [indexer](../indexer) client
+- keys your own policy approves, with `WithTrustedRecordSigners`, for example accounts the owner lets write names
+
+A reader that sets none of these resolves nothing, so most readers want `WithBucketOwners`. `WithoutRecordVerification` turns the checks off and trusts the node to map names to the right CIDs.
+
+A record's signature does not cover the bucket id or a version, so a record the same key signed for the same name in another bucket, or an earlier one, still passes.
+
 CIDs cross `Client` as base32 strings, the form DDC CDN URLs use. For a token that expires, use `WithTokenSource` to supply a fresh one per call. A service that writes to many buckets shares one client and passes each bucket's token per call: `client.PutNode(ctx, bucketID, node, storage.CallToken(bucketToken))`. A call with no token returns `ErrNoToken`, and a token that is not base58 (the form `auth.EncodeToken` makes, and the only one a storage node reads) returns `ErrInvalidToken`, both without reaching the node. A refused upload returns the node's gRPC status (for example `codes.PermissionDenied`).
 
 ## Protobuf

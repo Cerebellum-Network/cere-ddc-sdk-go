@@ -7,10 +7,9 @@
 // token rule (auth.Authorizer) against an owner index the test controls, so a
 // credential a storage node would refuse is refused here too.
 //
-// Two deliberate simplifications, both invisible to a writer: CIDs are computed
-// as blake3 over the stored bytes for every content type (a real node uses a
-// merkle root for raw pieces), and nothing replicates, because there is one
-// node. A writer never computes a CID itself; it uses the ones the node returns.
+// One deliberate simplification, invisible to a writer: nothing replicates,
+// because there is one node. CIDs are blake3 over the stored bytes, the same as
+// a real node's.
 package storagetest
 
 import (
@@ -172,7 +171,9 @@ func (n *Node) SeedNode(bucketID uint64, node *dagapi.Node) string {
 	return id.String()
 }
 
-// SeedName points a CNS name at a CID directly, bypassing authorization.
+// SeedName points a CNS name at a CID directly, bypassing authorization. The
+// record is unsigned, so storage.Client resolves it only with
+// storage.WithoutRecordVerification; use SeedRecord for a signed one.
 func (n *Node) SeedName(bucketID uint64, name, id string) {
 	c, err := cid.DecodeString(id)
 	if err != nil {
@@ -181,6 +182,14 @@ func (n *Node) SeedName(bucketID uint64, name, id string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.buckets[bucketID].names[name] = &cnsapi.Record{Cid: c.Bytes(), Name: name}
+}
+
+// SeedRecord stores a CNS record as it is, bypassing authorization and the
+// signature check. Sign it with auth.SignMessage first.
+func (n *Node) SeedRecord(bucketID uint64, record *cnsapi.Record) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.buckets[bucketID].names[record.GetName()] = proto.Clone(record).(*cnsapi.Record)
 }
 
 // ReadNode returns a stored DAG node by CID, bypassing authorization.
