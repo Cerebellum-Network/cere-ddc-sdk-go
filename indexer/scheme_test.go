@@ -21,6 +21,14 @@ func TestNewRequiresHTTPS(t *testing.T) {
 	_, err = New("https://indexer.invalid")
 	require.NoError(t, err)
 
+	_, err = New("HTTPS://indexer.invalid")
+	require.NoError(t, err)
+
+	for _, noHost := range []string{"https://", "https:///v1", "https://:443", "indexer.invalid"} {
+		_, err = New(noHost)
+		require.ErrorIs(t, err, ErrNotConfigured, noHost)
+	}
+
 	_, err = New("ftp://indexer.invalid", WithInsecureHTTP())
 	require.ErrorIs(t, err, ErrNotConfigured)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -193,13 +194,15 @@ func (c *Client) validate() error {
 	if c.baseURL == "" {
 		return ErrNotConfigured
 	}
-	if !strings.HasPrefix(c.baseURL, "https://") {
-		if !strings.HasPrefix(c.baseURL, "http://") {
-			return fmt.Errorf("%w: %q must be an https:// URL", ErrNotConfigured, c.baseURL)
-		}
-		if !c.insecureHTTP {
-			return fmt.Errorf("%w: %q must be https://, or pass WithInsecureHTTP", ErrNotConfigured, c.baseURL)
-		}
+	u, err := url.Parse(c.baseURL)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNotConfigured, err)
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return fmt.Errorf("%w: %q must be https://host[:port][/path]", ErrNotConfigured, c.baseURL)
+	}
+	if u.Scheme == "http" && !c.insecureHTTP {
+		return fmt.Errorf("%w: %q must be https://, or pass WithInsecureHTTP", ErrNotConfigured, c.baseURL)
 	}
 	for _, f := range []struct {
 		name string
